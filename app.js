@@ -303,7 +303,7 @@ function adminPayments() {
       <p><b>Instructions:</b> ${esc(u.note) || '-'}</p>
       ${u.qr ? `<img src="${esc(u.qr)}" alt="Shop UPI payment QR" width="160"><br><button data-del-upiqr-confirm ${busy ? 'disabled' : ''}>Delete payment QR</button>` : '<p class="mute">No payment QR added.</p>'}
       <p class="mute">This is your UPI payment QR. It is separate from the shop ordering QR in the QR code tab.</p>
-      <div class="row"><button data-edit="upi" ${busy ? 'disabled' : ''}>Edit</button><button data-upi-toggle ${busy ? 'disabled' : ''}>${u.on ? 'UPI payment: enabled' : 'UPI payment: disabled'}</button></div>
+      <div class="row"><button data-edit="upi" ${busy ? 'disabled' : ''}>Edit</button><button data-upi-enable ${busy ? 'disabled' : ''} ${u.on ? 'disabled' : ''}>Enable UPI</button><button data-upi-disable ${busy ? 'disabled' : ''} ${!u.on ? 'disabled' : ''}>Disable UPI</button></div>
     </div>`;
   const hist = orders.map(x => `<div class="card rv in"><div class="row"><b>${esc(x.code)}</b> ${badges(x)}</div><div>${rs(x.amount)} - ${esc(x.pay)} - ${esc(x.paymentStatus)}</div>${x.txnRef ? `<div class="mute">Reference: ${esc(x.txnRef)}</div>` : ''}${x.customerName || x.customerPhone ? `<div class="mute">${esc(x.customerName)} ${esc(x.customerPhone)}</div>` : ''}<div class="row">${x.pay === 'UPI' ? `<button data-pay="${esc(x.id)}" data-ps="Verified" ${busy ? 'disabled' : ''}>Verify UPI</button><button data-pay="${esc(x.id)}" data-ps="Failed" ${busy ? 'disabled' : ''}>Mark failed</button>` : `<button data-pay="${esc(x.id)}" data-ps="Paid" ${busy ? 'disabled' : ''}>Cash received</button>`}</div></div>`).join('');
   return `<h2>UPI settings</h2>${upiCard}
@@ -810,10 +810,14 @@ document.addEventListener('click', e => {
   }
   if (d.delUpiqr !== undefined) { if (edit && edit.type === 'upi') { edit.data.qr = ''; draw(); } return; }
   if (d.delUpiqrConfirm !== undefined) { if (!confirm('Delete the UPI payment QR?')) return; adminPut({ upi: Object.assign({}, shop.upi || {}, { qr: '' }) }, 'Payment QR deleted'); return; }
-  if (d.upiToggle !== undefined) {
-    const u = shop.upi || {}; const next = !u.on;
-    if (next && !UPI_RX.test(u.id || '')) return toast('Add a valid UPI ID before enabling UPI payment.');
-    adminPut({ upi: Object.assign({}, u, { on: next }) }, next ? 'UPI payment enabled' : 'UPI payment disabled'); return;
+  if (d.upiEnable !== undefined) {
+    const u = shop.upi || {};
+    if (!UPI_RX.test(u.id || '')) return toast('Add a valid UPI ID before enabling UPI payment.');
+    adminPut({ upi: Object.assign({}, u, { on: true }) }, 'UPI payment enabled'); return;
+  }
+  if (d.upiDisable !== undefined) {
+    const u = shop.upi || {};
+    adminPut({ upi: Object.assign({}, u, { on: false }) }, 'UPI payment disabled'); return;
   }
   if (d.editOrder) {
     const x = orders.find(o => o.id === d.editOrder); if (!x) return;
