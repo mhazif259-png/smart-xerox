@@ -14,10 +14,12 @@ const custSlugMatch = isCustomerRoute ? pathname.match(/^\/s\/([^/]+)\/?$/) : nu
 const custSlug = custSlugMatch ? decodeURIComponent(custSlugMatch[1]) : '';
 
 let admin = null, shop = null, orders = [], view = 'orders', edit = null, editErr = '', loadErr = '', busy = false, q = '';
+let adminSeenOrderIds = new Set(), adminPollTimer = null;
 let setupData = { name: '', owner: '', phone: '', address: '', city: '', pin: '' };
 let setupErr = '', restoreData = { slug: '', token: '' }, restoreErr = '';
 let cLoading = true, cErr = '', shopC = null, cFiles = [], cOrder = null, cRecent = [], cPending = [], cUploadErr = '', cPlacing = false, cPlaceErr = '';
 let cService = '', cPayView = false, cPayMode = '';
+let cPrinterModal = false, cPrinterType = '', cPrinterScanning = false, cPrinterConnected = '', cPrinterDevices = [];
 let o = { service: '', colour: 'Black & white', side: 'Single side', size: 'A4', orient: 'Portrait', copies: 1, extra: 'None', range: 'All', note: '', pay: 'Cash at counter', name: '', phone: '' };
 
 try { localStorage.removeItem('sx'); localStorage.removeItem('sx-errors'); } catch (e) {}
@@ -91,10 +93,27 @@ function customerView() {
   if (cLoading) return '<div class="card">Loading shop...</div>';
   if (cErr) return `<section class="hero"><div class="scan"></div><h1>Shop not found</h1></section><div class="card"><p class="err">${esc(cErr)}</p><p class="mute">Check the QR code, or ask the shop for the correct link.</p></div>`;
   const s = shopC;
-  if (cOrder && cPayView) return customerPaymentView();
-  if (cOrder) return customerTrackView();
-  if (cService) return customerServiceView();
-  return customerServicesView();
+  let base;
+  if (cOrder && cPayView) base = customerPaymentView();
+  else if (cOrder) base = customerTrackView();
+  else if (cService) base = customerServiceView();
+  else base = customerServicesView();
+  if (cPrinterModal) base += customerPrinterModal();
+  return base;
+}
+function customerPrinterModal() {
+  const printers = (shopC && shopC.printers) ? shopC.printers : [];
+  const filtered = cPrinterType ? printers.filter(p => (p.connection || 'Wi-Fi') === cPrinterType) : printers;
+  const list = cPrinterScanning ? (filtered.length ? filtered.map(p => `<div class="card"><div class="row"><b>${esc(p.name)}</b><button data-printer-connect="${esc(p.name)}" ${cPrinterConnected === p.name ? 'disabled' : ''}>${cPrinterConnected === p.name ? 'Connected' : 'Connect'}</button></div><div class="mute">${esc(p.type)} - ${esc(p.connection || 'Wi-Fi')}</div></div>`).join('') : '<div class="card mute">No printers found for this connection. Ask the shop to add printers in admin.</div>') : '';
+  const types = ['Wi-Fi', 'Bluetooth', 'USB'];
+  return `<div class="card" style="position:fixed;inset:14px auto auto 14px;right:14px;z-index:20;background:var(--card);border:2px solid var(--blue);max-height:80vh;overflow:auto">
+    <h2 style="margin-top:0">Connect a printer</h2>
+    <p class="mute">Choose how to connect, then scan for nearby shop printers.</p>
+    <div class="row">${types.map(t => `<button data-printer-type="${esc(t)}" class="${cPrinterType === t ? 'go' : ''}">${esc(t)}</button>`).join('')}</div>
+    ${cPrinterType ? `<p><button id="scan-printers" ${cPrinterScanning ? 'disabled' : ''}>${cPrinterScanning ? 'Scanning...' : 'Scan nearby printers'}</button></p>` : ''}
+    ${cPrinterScanning ? (cPrinterConnected ? `<p class="mute">Connected to <b>${esc(cPrinterConnected)}</b>. Ready to print.</p>` : '') + list : ''}
+    <div class="row" style="margin-top:8px"><button id="printer-done" class="go">Done</button><button id="printer-skip">Skip</button></div>
+  </div>`;
 }
 function customerServicesView() {
   const s = shopC;
@@ -350,21 +369,25 @@ function adminQrView() {
 }
 function shopUrl() { return location.origin + '/s/' + shop.slug; }
 function adminPrinters() {
+  const CONN = ['Wi-Fi', 'Bluetooth', 'USB', 'Cable'];
+  const connSel = (val) => `<label>Connection<select data-eprn="connection">${CONN.map(c => `<option ${val === c ? 'selected' : ''}>${esc(c)}</option>`).join('')}</select></label>`;
   const ped = edit && edit.type === 'printer';
   const list = (shop.printers || []).map((p, i) => {
     if (ped && ped.idx === i) {
       return `<div class="card"><label>Printer name<input data-eprn="name" maxlength="60" value="${esc(ped.data.name)}"></label>
-        <label>Type (for example Colour laser, A3, Wi-Fi)<input data-eprn="type" maxlength="40" value="${esc(ped.data.type)}"></label>
+        <label>Type (for example Colour laser, A3)<input data-eprn="type" maxlength="40" value="${esc(ped.data.type)}"></label>
+        ${connSel(ped.data.connection || 'Wi-Fi')}
         <label>Note<input data-eprn="note" maxlength="120" value="${esc(ped.data.note)}"></label>
         ${editErr ? `<p class="err" role="alert">${esc(editErr)}</p>` : ''}
         <div class="row"><button class="go" data-save="printer" ${busy ? 'disabled' : ''}>Save</button><button data-cancel ${busy ? 'disabled' : ''}>Cancel</button></div>
       </div>`;
     }
-    return `<div class="card"><div class="row"><b>${esc(p.name)}</b><span><button data-edit-prn="${i}" ${busy ? 'disabled' : ''}>Edit</button> <button data-del-prn="${i}" ${busy ? 'disabled' : ''}>Delete</button></span></div><div class="mute">${esc(p.type)}${p.type && p.note ? ' - ' : ''}${esc(p.note)}</div></div>`;
+    return `<div class="card"><div class="row"><b>${esc(p.name)}</b><span><button data-edit-prn="${i}" ${busy ? 'disabled' : ''}>Edit</button> <button data-del-prn="${i}" ${busy ? 'disabled' : ''}>Delete</button></span></div><div class="mute">${esc(p.type)}${p.type ? ' - ' : ''}${esc(p.connection || 'Wi-Fi')}${p.note ? ' - ' + esc(p.note) : ''}</div></div>`;
   }).join('');
   const add = ped && ped.idx === -1 ? `
     <div class="card"><label>Printer name<input data-eprn="name" maxlength="60" value="${esc(ped.data.name)}"></label>
-      <label>Type (for example Colour laser, A3, Wi-Fi)<input data-eprn="type" maxlength="40" value="${esc(ped.data.type)}"></label>
+      <label>Type (for example Colour laser, A3)<input data-eprn="type" maxlength="40" value="${esc(ped.data.type)}"></label>
+      ${connSel(ped.data.connection || 'Wi-Fi')}
       <label>Note<input data-eprn="note" maxlength="120" value="${esc(ped.data.note)}"></label>
       ${editErr ? `<p class="err" role="alert">${esc(editErr)}</p>` : ''}
       <div class="row"><button class="go" data-save="printer" ${busy ? 'disabled' : ''}>Save</button><button data-cancel ${busy ? 'disabled' : ''}>Cancel</button></div>
@@ -473,7 +496,7 @@ async function placeOrder() {
     cPending = cFiles.map((f, i) => ({ idx: i, file: f.file, name: f.name }));
     cFiles = [];
     cOrder = ord; saveOrderToken(ord.code, tok); if (!cRecent.some(x => x.code === ord.code)) cRecent.unshift(ord);
-    cPlacing = false; cUploadErr = ''; cPayView = true; cPayMode = ''; draw(); toast('Order ' + ord.code + ' placed'); scrollTo({ top: 0, behavior: 'smooth' });
+    cPlacing = false; cUploadErr = ''; cPayView = true; cPayMode = ''; cPrinterModal = true; cPrinterType = ''; cPrinterScanning = false; cPrinterConnected = ''; draw(); toast('Order ' + ord.code + ' placed'); scrollTo({ top: 0, behavior: 'smooth' });
     await uploadPending();
   } catch (e) {
     cPlacing = false; cPlaceErr = e.message || 'Could not place the order.'; draw();
@@ -522,10 +545,34 @@ async function loadAdmin() {
     const r1 = await api('GET', `/shops/${admin.slug}/admin`, undefined, h);
     const r2 = await api('GET', `/shops/${admin.slug}/orders`, undefined, h);
     shop = r1.shop; orders = r2.orders; draw();
+    try { if ('Notification' in window && Notification.permission === 'default') Notification.requestPermission(); } catch (e) {}
+    startAdminPolling();
   } catch (e) {
     loadErr = (e.status === 401 || e.status === 404) ? 'Admin access is not valid for this shop on this device.' : (e.message || 'Could not load the shop.');
     draw();
   }
+}
+function startAdminPolling() {
+  if (adminPollTimer) clearInterval(adminPollTimer);
+  adminSeenOrderIds = new Set(orders.map(o => o.id));
+  adminPollTimer = setInterval(async () => {
+    if (!admin) return;
+    try {
+      const h = { 'x-shop-token': admin.token };
+      const r = await api('GET', `/shops/${admin.slug}/orders`, undefined, h);
+      const newList = r.orders || [];
+      const newOnes = newList.filter(o => !adminSeenOrderIds.has(o.id));
+      for (const o of newOnes) {
+        adminSeenOrderIds.add(o.id);
+        const msg = 'New order ' + o.code + ': ' + (o.customerName || 'Customer') + ' - ' + o.service + ' - ' + rs(o.amount) + (o.pay === 'Cash' ? ' (Cash)' : '');
+        toast(msg);
+        try { if ('Notification' in window && Notification.permission === 'granted') new Notification('Smart Xerox', { body: msg }); } catch (e) {}
+      }
+      orders = newList;
+      // refresh view if on orders/payments
+      draw();
+    } catch (e) {}
+  }, 15000);
 }
 function upiImg(file) {
   if (!file || !/^image\/(png|jpeg)$/.test(file.type)) return toast('Choose a PNG or JPG image');
@@ -711,7 +758,7 @@ document.addEventListener('click', e => {
     const name = String(data.name || '').trim();
     if (!name) { editErr = 'Printer name is required.'; draw(); return; }
     const list = (shop.printers || []).slice();
-    const item = { name, type: String(data.type || '').trim(), note: String(data.note || '').trim() };
+    const item = { name, type: String(data.type || '').trim(), note: String(data.note || '').trim(), connection: String(data.connection || 'Wi-Fi').trim() };
     if (edit.idx === -1) list.push(item); else list[edit.idx] = item;
     adminPut({ printers: list }, 'Printers saved');
     return;
@@ -720,7 +767,7 @@ document.addEventListener('click', e => {
   if (d.edit === 'shop') { edit = { type: 'shop', data: { name: shop.name || '', owner: shop.owner || '', phone: shop.phone || '', address: shop.address || '', city: shop.city || '', pin: shop.pin || '' } }; editErr = ''; draw(); return; }
   if (d.edit === 'price') { edit = { type: 'price', data: Object.assign({}, shop.price || {}) }; for (const k of Object.keys(PRICE_LABELS)) if (edit.data[k] == null) edit.data[k] = 0; editErr = ''; draw(); return; }
   if (d.edit === 'upi') { const u = shop.upi || {}; edit = { type: 'upi', data: { id: u.id || '', name: u.name || '', note: u.note || '', qr: u.qr || '', on: !!u.on } }; editErr = ''; draw(); return; }
-  if (d.editPrn !== undefined) { const i = Number(d.editPrn); edit = { type: 'printer', idx: i, data: i >= 0 ? Object.assign({}, shop.printers[i] || {}) : { name: '', type: '', note: '' } }; if (!edit.data.name) edit.data.name = ''; if (!edit.data.type) edit.data.type = ''; if (!edit.data.note) edit.data.note = ''; editErr = ''; draw(); return; }
+  if (d.editPrn !== undefined) { const i = Number(d.editPrn); edit = { type: 'printer', idx: i, data: i >= 0 ? Object.assign({}, shop.printers[i] || {}) : { name: '', type: '', note: '', connection: 'Wi-Fi' } }; if (!edit.data.name) edit.data.name = ''; if (!edit.data.type) edit.data.type = ''; if (!edit.data.note) edit.data.note = ''; if (!edit.data.connection) edit.data.connection = 'Wi-Fi'; editErr = ''; draw(); return; }
   if (d.editSvc !== undefined) { const i = Number(d.editSvc); edit = { type: 'service', idx: i, name: i >= 0 ? (shop.services[i] || '') : '' }; editErr = ''; draw(); return; }
   if (d.delSvc !== undefined) {
     const i = Number(d.delSvc); if (!confirm('Delete service "' + (shop.services[i] || '') + '"?')) return;
@@ -775,6 +822,16 @@ document.addEventListener('click', e => {
   if (b.id === 'payment-done') { cPayView = false; cPayMode = ''; draw(); scrollTo({ top: 0, behavior: 'smooth' }); return; }
   if (b.id === 'bulk') { acceptAllNew(); return; }
   if (b.id === 'send') { placeOrder(); return; }
+  if (d.printerType) { cPrinterType = d.printerType; cPrinterScanning = false; cPrinterConnected = ''; draw(); return; }
+  if (b.id === 'scan-printers') {
+    if (!cPrinterType) return;
+    cPrinterScanning = false; draw();
+    setTimeout(() => { cPrinterScanning = true; draw(); }, 1200);
+    return;
+  }
+  if (d.printerConnect) { cPrinterConnected = d.printerConnect; draw(); toast('Connected to ' + d.printerConnect); return; }
+  if (b.id === 'printer-done') { cPrinterModal = false; draw(); toast(cPrinterConnected ? 'Printer ready: ' + cPrinterConnected : 'No printer connected'); return; }
+  if (b.id === 'printer-skip') { cPrinterModal = false; draw(); return; }
   if (b.id === 'upiqr') return;
 });
 document.addEventListener('change', e => {
@@ -785,6 +842,7 @@ document.addEventListener('change', e => {
     return;
   }
   if (d.o && t.tagName === 'SELECT') { o[d.o] = t.value; saveDraft(); draw(); return; }
+  if (d.eprn && t.tagName === 'SELECT' && edit && edit.type === 'printer') { edit.data[d.eprn] = t.value; return; }
   if (d.p !== undefined) { cFiles[+d.p].pages = Math.max(1, Math.min(500, parseInt(t.value) || 1)); updateTotal(); return; }
 });
 document.addEventListener('input', e => {

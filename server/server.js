@@ -88,6 +88,7 @@ function publicShop(s) {
   return {
     slug: s.slug, name: s.name, owner: s.owner, phone: s.phone, address: s.address,
     city: s.city, pin: s.pin, price: s.price || DEFAULT_PRICE, services: s.services || [],
+    printers: Array.isArray(s.printers) ? s.printers : [],
     upi: { id: upi.id, name: upi.name, note: upi.note, qr: upi.qr, on: upiEnabled(s.upi) }
   };
 }
@@ -261,7 +262,8 @@ app.put('/api/shops/:slug', shopFromReq, requireAdmin, ah(async (req, res) => {
     if (!Array.isArray(b.printers)) return res.status(400).json({ error: 'Invalid printer list.' });
     const list = [];
     for (const raw of b.printers.slice(0, 20)) {
-      const p = { name: str(raw && raw.name, 60), type: str(raw && raw.type, 40), note: str(raw && raw.note, 120) };
+      const conn = str(raw && raw.connection, 20);
+      const p = { name: str(raw && raw.name, 60), type: str(raw && raw.type, 40), note: str(raw && raw.note, 120), connection: ['Wi-Fi', 'Bluetooth', 'USB', 'Cable'].includes(conn) ? conn : (str(raw && raw.connection, 20) || 'Wi-Fi') };
       if (p.name) list.push(p);
     }
     put('printers', JSON.stringify(list), '::jsonb');
