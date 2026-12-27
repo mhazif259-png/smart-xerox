@@ -17,6 +17,7 @@ let admin = null, shop = null, orders = [], view = 'orders', edit = null, editEr
 let setupData = { name: '', owner: '', phone: '', address: '', city: '', pin: '' };
 let setupErr = '', restoreData = { slug: '', token: '' }, restoreErr = '';
 let cLoading = true, cErr = '', shopC = null, cFiles = [], cOrder = null, cRecent = [], cPending = [], cUploadErr = '', cPlacing = false, cPlaceErr = '';
+let cService = '', cPayView = false, cPayMode = '';
 let o = { service: '', colour: 'Black & white', side: 'Single side', size: 'A4', orient: 'Portrait', copies: 1, extra: 'None', range: 'All', note: '', pay: 'Cash at counter', name: '', phone: '' };
 
 try { localStorage.removeItem('sx'); localStorage.removeItem('sx-errors'); } catch (e) {}
@@ -89,17 +90,28 @@ function setupView() {
 function customerView() {
   if (cLoading) return '<div class="card">Loading shop...</div>';
   if (cErr) return `<section class="hero"><div class="scan"></div><h1>Shop not found</h1></section><div class="card"><p class="err">${esc(cErr)}</p><p class="mute">Check the QR code, or ask the shop for the correct link.</p></div>`;
-  const s = shopC, c = cCost();
-  if (!shopC.services.includes(o.service)) o.service = shopC.services[0] || '';
-  if (!(shopC.upi && shopC.upi.on && shopC.upi.id)) o.pay = 'Cash at counter';
-  const payOpts = (s.upi && s.upi.on && s.upi.id) ? ['Cash at counter', 'Online / UPI'] : ['Cash at counter'];
-  if (!payOpts.includes(o.pay)) o.pay = payOpts[0];
-  const svcBtns = s.services.map(name => `<button class="svc ${o.service === name ? 'on' : ''}" data-s="${esc(name)}"><i>${ICONS[name] || '✨'}</i>${esc(name)}</button>`).join('');
-  const rates = s.price || {};
+  const s = shopC;
+  if (cOrder && cPayView) return customerPaymentView();
+  if (cOrder) return customerTrackView();
+  if (cService) return customerServiceView();
+  return customerServicesView();
+}
+function customerServicesView() {
+  const s = shopC;
+  const svcBtns = s.services.map(name => `<button class="svc" data-s="${esc(name)}"><i>${ICONS[name] || '✨'}</i>${esc(name)}</button>`).join('');
   return `<section class="hero"><div class="scan"></div><h1>${esc(s.name)}</h1><div>${[s.owner, [s.address, s.city, s.pin].filter(Boolean).join(', '), s.phone].filter(Boolean).map(esc).join('<br>') || 'Upload here. Collect at the counter.'}</div></section>
-  ${renderOrderDetails()}
-  ${cRecent.filter(x => !cOrder || x.code !== cOrder.code).length ? renderRecent() : ''}
+  ${cRecent.length ? renderRecent() : ''}
   <h2>Choose a service</h2><div class="grid rv">${svcBtns || '<p class="mute">No services listed yet.</p>'}</div>
+  <p class="mute">Tap a service to upload documents and set print options.</p>`;
+}
+function customerServiceView() {
+  const s = shopC, c = cCost();
+  if (!shopC.services.includes(cService)) { cService = ''; return customerServicesView(); }
+  o.service = cService;
+  if (o.colour === '' ) o.colour = /Colour/i.test(cService) ? 'Colour' : 'Black & white';
+  const rates = s.price || {};
+  return `<section class="hero"><div class="scan"></div><h1>${esc(s.name)}</h1><p class="mute">Service: <b>${esc(cService)}</b></p></section>
+  <p><button id="back-services">Back to services</button></p>
   <h2>Add your documents</h2><div class="card rv" id="drop">
     <div class="row">
       <label>Files (PDF, image, Word, 4 MB each)<input type="file" id="f" multiple accept=".pdf,.jpg,.jpeg,.png,.doc,.docx"></label>
@@ -111,7 +123,6 @@ function customerView() {
     ${sel('colour', 'Colour', ['Black & white', 'Colour'])}
     ${sel('side', 'Sides', ['Single side', 'Double side'])}
     ${sel('size', 'Paper', ['A4', 'A3', 'A5', 'Legal'])}
-    ${sel('pay', 'Payment', payOpts)}
     ${sel('orient', 'Orientation', ['Portrait', 'Landscape'])}
     ${sel('extra', 'Finishing', ['None', 'Stapling', 'Binding'])}
     <label>Copies<input type="number" min="1" max="100" data-o="copies" value="${esc(o.copies)}"></label>
@@ -124,6 +135,35 @@ function customerView() {
   <div class="card row"><div><div class="total" id="total">${rs(c.total)}</div><span class="mute" id="total-note">${esc(totalNote(c))}</span></div>
     <button class="go" id="send" ${cPlacing ? 'disabled' : ''}>${cPlacing ? 'Placing order...' : 'Submit order'}</button></div>
   <p class="mute">Rates: B&W ${rs(rates.bw || 0)}/page - Colour ${rs(rates.colour || 0)}/page - A3 x${rates.a3 || 1} - Double side sheet factor x${rates.duplex || 1}</p>`;
+}
+function customerPaymentView() {
+  const x = cOrder, s = shopC, u = s.upi || {};
+  const hasUpi = !!(u.on && u.id);
+  return `<section class="hero"><div class="scan"></div><h1>Payment</h1><p>Order ${esc(x.code)} - ${rs(x.amount)}</p></section>
+  <div class="card"><p class="mute">Choose how you want to pay.</p>
+    <div class="row">
+      <button class="go" id="pay-cash" ${busy ? 'disabled' : ''}>Pay cash at counter</button>
+      ${hasUpi ? '<button id="pay-upi" ' + (busy ? 'disabled' : '') + '>Pay online (UPI / GPay)</button>' : '<p class="mute">Online payment is not available for this shop.</p>'}
+    </div>
+  </div>
+  ${cPayMode === 'upi' ? renderUpiPayBlock() : ''}`;
+}
+function renderUpiPayBlock() {
+  const x = cOrder, s = shopC, u = s.upi || {};
+  const link = `upi://pay?pa=${encodeURIComponent(u.id || '')}&pn=${encodeURIComponent(u.name || s.name)}&am=${Number(x.amount).toFixed(2)}&cu=INR&tn=${encodeURIComponent(x.code)}`;
+  return `<div class="card"><b>UPI payment</b><p>UPI ID: ${esc(u.id)}${u.note ? `<br>${esc(u.note)}` : ''}</p>
+    <div class="total">${rs(x.amount)}</div>
+    <p><a class="btn go" href="${esc(link)}">Open UPI app</a> <button data-c="${esc(u.id)}">Copy UPI ID</button> <button data-c="${esc(Number(x.amount).toFixed(2))}">Copy amount</button></p>
+    ${u.qr ? `<details open><summary>Payment QR</summary><img src="${esc(u.qr)}" alt="Shop UPI payment QR" style="max-width:100%"><br><span class="mute">Press and hold the image to save it.</span></details>` : ''}
+    <label>UPI transaction reference<input data-ref maxlength="80" value="${esc(x.txnRef || '')}" placeholder="UTR / reference number"></label>
+    <button data-save-ref>${x.txnRef ? 'Update reference' : 'Send reference'}</button>
+    <p><button id="payment-done" ${busy ? 'disabled' : ''}>Done, track my order</button></p>
+    <p class="mute">Opening a UPI app does not confirm payment. The shop checks and verifies it. Payment: ${esc(x.paymentStatus)}.</p></div>`;
+}
+function customerTrackView() {
+  return `<section class="hero"><div class="scan"></div><h1>${esc(shopC.name)}</h1></section>
+  ${renderOrderDetails()}
+  ${cRecent.filter(x => !cOrder || x.code !== cOrder.code).length ? renderRecent() : ''}`;
 }
 function sel(k, l, a) { return `<label>${l}<select data-o="${k}">${a.map(x => `<option ${o[k] == x ? 'selected' : ''}>${esc(x)}</option>`).join('')}</select></label>`; }
 function renderOrderDetails() {
@@ -426,14 +466,14 @@ async function placeOrder() {
       service: o.service,
       options: { colour: o.colour, side: o.side, size: o.size, orient: o.orient, extra: o.extra, copies: parseInt(o.copies) || 1, range: o.range, note: o.note },
       files: cFiles.map(f => ({ name: f.name, size: f.size, pages: f.pages })),
-      pay: o.pay === 'Online / UPI' ? 'UPI' : 'Cash',
+      pay: 'Cash',
       customerName: o.name, customerPhone: o.phone
     });
     const ord = res.order; const tok = ord.token; delete ord.token; ord.token = tok;
     cPending = cFiles.map((f, i) => ({ idx: i, file: f.file, name: f.name }));
     cFiles = [];
     cOrder = ord; saveOrderToken(ord.code, tok); if (!cRecent.some(x => x.code === ord.code)) cRecent.unshift(ord);
-    cPlacing = false; cUploadErr = ''; draw(); toast('Order ' + ord.code + ' placed'); scrollTo({ top: 0, behavior: 'smooth' });
+    cPlacing = false; cUploadErr = ''; cPayView = true; cPayMode = ''; draw(); toast('Order ' + ord.code + ' placed'); scrollTo({ top: 0, behavior: 'smooth' });
     await uploadPending();
   } catch (e) {
     cPlacing = false; cPlaceErr = e.message || 'Could not place the order.'; draw();
@@ -708,21 +748,31 @@ document.addEventListener('click', e => {
   if (d.pay) { quickPay(d.pay, d.ps); return; }
   if (d.dl) { downloadFile(d.dl); return; }
   if (d.showOrder) {
-    const x = cRecent.find(z => z.code === d.showOrder); if (x) { cOrder = x; draw(); scrollTo({ top: 0, behavior: 'smooth' }); } return;
+    const x = cRecent.find(z => z.code === d.showOrder); if (x) { cOrder = x; cPayView = false; cPayMode = ''; draw(); scrollTo({ top: 0, behavior: 'smooth' }); } return;
   }
   if (d.refreshOrder !== undefined) { refreshOrder(); return; }
-  if (d.clearOrder !== undefined) { cOrder = null; cPending = []; cUploadErr = ''; draw(); return; }
+  if (d.clearOrder !== undefined) { cOrder = null; cPending = []; cUploadErr = ''; cPayView = false; cPayMode = ''; cService = ''; cFiles = []; draw(); return; }
   if (d.retryUpload !== undefined) { uploadPending(); return; }
   if (d.saveRef !== undefined) { saveRef(); return; }
   if (d.x !== undefined) { const i = Number(d.x); const g = cFiles.splice(i, 1)[0]; draw(); toast('File removed', () => { if (g) cFiles.splice(i, 0, g); draw(); }); return; }
   if (d.s) {
+    cService = d.s;
     o.service = d.s;
-    if (/Colour/.test(d.s)) o.colour = 'Colour';
-    if (/Black/.test(d.s)) o.colour = 'Black & white';
-    if (/Double/.test(d.s)) o.side = 'Double side';
-    if (/Single/.test(d.s)) o.side = 'Single side';
-    saveDraft(); draw(); const up = $('#up'); if (up) up.scrollIntoView({ behavior: 'smooth' }); return;
+    cFiles = [];
+    o.colour = /Colour/i.test(d.s) ? 'Colour' : 'Black & white';
+    o.side = /Double/i.test(d.s) ? 'Double side' : 'Single side';
+    o.copies = 1; o.range = 'All'; o.note = '';
+    saveDraft(); draw(); scrollTo({ top: 0, behavior: 'smooth' }); return;
   }
+  if (b.id === 'back-services') { cService = ''; cFiles = []; draw(); scrollTo({ top: 0, behavior: 'smooth' }); return; }
+  if (b.id === 'pay-cash') {
+    if (!cOrder) return;
+    busy = true; draw();
+    api('PATCH', `/shops/${custSlug}/orders/${cOrder.code}`, { pay: 'Cash', paymentStatus: 'Pending' }, { 'x-order-token': cOrder.token }).then(r => { const ord = r.order; ord.token = cOrder.token; cOrder = ord; const i = cRecent.findIndex(z => z.code === ord.code); if (i >= 0) cRecent[i] = ord; busy = false; cPayView = false; cPayMode = ''; draw(); toast('Cash payment recorded'); }).catch(e => { busy = false; draw(); toast(e.message); });
+    return;
+  }
+  if (b.id === 'pay-upi') { cPayMode = 'upi'; if (cOrder) { api('PATCH', `/shops/${custSlug}/orders/${cOrder.code}`, { pay: 'UPI', paymentStatus: 'Pending' }, { 'x-order-token': cOrder.token }).then(r => { const ord = r.order; ord.token = cOrder.token; cOrder = ord; const i = cRecent.findIndex(z => z.code === ord.code); if (i >= 0) cRecent[i] = ord; draw(); }).catch(() => {}); } draw(); return; }
+  if (b.id === 'payment-done') { cPayView = false; cPayMode = ''; draw(); scrollTo({ top: 0, behavior: 'smooth' }); return; }
   if (b.id === 'bulk') { acceptAllNew(); return; }
   if (b.id === 'send') { placeOrder(); return; }
   if (b.id === 'upiqr') return;
