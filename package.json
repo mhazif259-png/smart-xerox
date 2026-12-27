@@ -1,8 +1,12 @@
 {
   "name": "smart-xerox",
   "private": true,
-  "engines": { "node": "26.x" },
+  "engines": {
+    "node": "26.x"
+  },
   "dependencies": {
+    "@aws-sdk/client-s3": "^3.1197.0",
+    "@aws-sdk/s3-request-presigner": "^3.1197.0",
     "@sentry/node": "^8.0.0",
     "express": "^4.21.0",
     "express-rate-limit": "^7.4.0",
