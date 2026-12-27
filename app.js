@@ -18,7 +18,7 @@ let adminSeenOrderIds = new Set(), adminPollTimer = null;
 let setupData = { name: '', owner: '', phone: '', address: '', city: '', pin: '' };
 let setupErr = '', restoreData = { slug: '', token: '' }, restoreErr = '';
 let cLoading = true, cErr = '', shopC = null, cFiles = [], cOrder = null, cRecent = [], cPending = [], cUploadErr = '', cPlacing = false, cPlaceErr = '';
-let cService = '', cPayView = false, cPayMode = '';
+let cService = '', cPayView = false, cPayMode = '', cTxView = false;
 let cPrinterModal = false, cPrinterType = '', cPrinterScanning = false, cPrinterConnected = '', cPrinterDevices = [];
 let o = { service: '', colour: 'Black & white', side: 'Single side', size: 'A4', orient: 'Portrait', copies: 1, extra: 'None', range: 'All', note: '', pay: 'Cash at counter', name: '', phone: '' };
 
@@ -94,7 +94,8 @@ function customerView() {
   if (cErr) return `<section class="hero"><div class="scan"></div><h1>Shop not found</h1></section><div class="card"><p class="err">${esc(cErr)}</p><p class="mute">Check the QR code, or ask the shop for the correct link.</p></div>`;
   const s = shopC;
   let base;
-  if (cOrder && cPayView) base = customerPaymentView();
+  if (cTxView) base = customerTransactionsView();
+  else if (cOrder && cPayView) base = customerPaymentView();
   else if (cOrder) base = customerTrackView();
   else if (cService) base = customerServiceView();
   else base = customerServicesView();
@@ -120,6 +121,7 @@ function customerServicesView() {
   const svcBtns = s.services.map(name => `<button class="svc" data-s="${esc(name)}"><i>${ICONS[name] || '✨'}</i>${esc(name)}</button>`).join('');
   return `<section class="hero"><div class="scan"></div><h1>${esc(s.name)}</h1><div>${[s.owner, [s.address, s.city, s.pin].filter(Boolean).join(', '), s.phone].filter(Boolean).map(esc).join('<br>') || 'Upload here. Collect at the counter.'}</div></section>
   ${cRecent.length ? renderRecent() : ''}
+  <p><button id="cust-tx">Transactions</button></p>
   <h2>Choose a service</h2><div class="grid rv">${svcBtns || '<p class="mute">No services listed yet.</p>'}</div>
   <p class="mute">Tap a service to upload documents and set print options.</p>`;
 }
@@ -215,11 +217,26 @@ function renderOrderDetails() {
 function renderRecent() {
   return `<h2>Your orders</h2>` + cRecent.filter(x => !cOrder || x.code !== cOrder.code).map(x => `<div class="card"><div class="row"><b>${esc(x.code)}</b> <span class="pill">${esc(x.status)}</span></div><div class="mute">${esc(x.service)} - ${rs(x.amount)} - ${esc(x.pay)}</div><button data-show-order="${esc(x.code)}">View details</button></div>`).join('');
 }
+function customerTransactionsView() {
+  const shopName = shopC ? shopC.name : 'Shop';
+  const owner = shopC ? (shopC.owner || shopC.name) : 'Shopkeeper';
+  const list = cRecent.slice();
+  const rows = list.map(x => `<div class="card rv in">
+    <div class="row"><b>${esc(x.code)}</b> <span class="pill">${esc(x.pay)}</span></div>
+    <div class="mute">Paid to: ${esc(owner)} (${esc(shopName)})</div>
+    <div class="mute">Method: ${esc(x.pay)} - Status: ${esc(x.paymentStatus)}</div>
+    <div class="total">${rs(x.amount)}</div>
+    <div class="mute">${x.createdAt ? new Date(x.createdAt).toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short' }) : ''}</div>
+  </div>`).join('');
+  return `<section class="hero"><div class="scan"></div><h1>Transactions</h1><p>${esc(shopName)}</p></section>
+  <p><button id="back-services">Back to services</button></p>
+  ${list.length ? rows : '<div class="card">No transactions yet.</div>'}`;
+}
 function adminView() {
   if (!admin) return setupView();
   if (loadErr) return `<h1>Admin panel</h1><div class="card"><p class="err">${esc(loadErr)}</p><p><button id="reload-admin">Try again</button> <button id="forget-admin">Use another shop</button></p></div>`;
   if (!shop) return '<div class="card">Loading...</div>';
-  const fn = { orders: adminOrders, payments: adminPayments, shop: adminShopView, qr: adminQrView, printers: adminPrinters }[view] || adminOrders;
+  const fn = { orders: adminOrders, payments: adminPayments, transactions: adminTransactions, shop: adminShopView, qr: adminQrView, printers: adminPrinters }[view] || adminOrders;
   return fn();
 }
 function adminOrders() {
@@ -293,6 +310,19 @@ function adminPayments() {
   const hist = orders.map(x => `<div class="card rv in"><div class="row"><b>${esc(x.code)}</b> ${badges(x)}</div><div>${rs(x.amount)} - ${esc(x.pay)} - ${esc(x.paymentStatus)}</div>${x.txnRef ? `<div class="mute">Reference: ${esc(x.txnRef)}</div>` : ''}${x.customerName || x.customerPhone ? `<div class="mute">${esc(x.customerName)} ${esc(x.customerPhone)}</div>` : ''}<div class="row">${x.pay === 'UPI' ? `<button data-pay="${esc(x.id)}" data-ps="Verified" ${busy ? 'disabled' : ''}>Verify UPI</button><button data-pay="${esc(x.id)}" data-ps="Failed" ${busy ? 'disabled' : ''}>Mark failed</button>` : `<button data-pay="${esc(x.id)}" data-ps="Paid" ${busy ? 'disabled' : ''}>Cash received</button>`}</div></div>`).join('');
   return `<h2>UPI settings</h2>${upiCard}
   <h2>Payment history</h2>${orders.length ? hist : '<div class="card">No payments yet.</div>'}`;
+}
+function adminTransactions() {
+  const received = orders.filter(x => x.paymentStatus === 'Paid' || x.paymentStatus === 'Verified' || x.paymentStatus === 'Submitted');
+  const total = received.reduce((s, x) => s + Number(x.amount), 0);
+  const rows = received.map(x => `<div class="card rv in">
+    <div class="row"><b>${esc(x.code)}</b> <span class="pill">${esc(x.pay)}</span></div>
+    <div>${esc(x.customerName || 'Customer')} ${x.customerPhone ? '- ' + esc(x.customerPhone) : ''}</div>
+    <div class="mute">${esc(x.service)} - ${rs(x.amount)} - ${esc(x.paymentStatus)}</div>
+    <div class="mute">${x.createdAt ? new Date(x.createdAt).toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short' }) : ''}</div>
+  </div>`).join('');
+  return `<h2>Transactions</h2>
+  <div class="card"><div class="total">${rs(total)}</div><span class="mute">Received from ${received.length} payment(s)</span></div>
+  ${received.length ? rows : '<div class="card">No received payments yet.</div>'}`;
 }
 function adminShopView() {
   const ed = edit && edit.type === 'shop';
@@ -798,7 +828,7 @@ document.addEventListener('click', e => {
     const x = cRecent.find(z => z.code === d.showOrder); if (x) { cOrder = x; cPayView = false; cPayMode = ''; draw(); scrollTo({ top: 0, behavior: 'smooth' }); } return;
   }
   if (d.refreshOrder !== undefined) { refreshOrder(); return; }
-  if (d.clearOrder !== undefined) { cOrder = null; cPending = []; cUploadErr = ''; cPayView = false; cPayMode = ''; cService = ''; cFiles = []; draw(); return; }
+  if (d.clearOrder !== undefined) { cOrder = null; cPending = []; cUploadErr = ''; cPayView = false; cPayMode = ''; cService = ''; cFiles = []; cTxView = false; draw(); return; }
   if (d.retryUpload !== undefined) { uploadPending(); return; }
   if (d.saveRef !== undefined) { saveRef(); return; }
   if (d.x !== undefined) { const i = Number(d.x); const g = cFiles.splice(i, 1)[0]; draw(); toast('File removed', () => { if (g) cFiles.splice(i, 0, g); draw(); }); return; }
@@ -811,7 +841,8 @@ document.addEventListener('click', e => {
     o.copies = 1; o.range = 'All'; o.note = '';
     saveDraft(); draw(); scrollTo({ top: 0, behavior: 'smooth' }); return;
   }
-  if (b.id === 'back-services') { cService = ''; cFiles = []; draw(); scrollTo({ top: 0, behavior: 'smooth' }); return; }
+  if (b.id === 'back-services') { cService = ''; cFiles = []; cTxView = false; draw(); scrollTo({ top: 0, behavior: 'smooth' }); return; }
+  if (b.id === 'cust-tx') { cTxView = true; cService = ''; cFiles = []; draw(); scrollTo({ top: 0, behavior: 'smooth' }); return; }
   if (b.id === 'pay-cash') {
     if (!cOrder) return;
     busy = true; draw();
