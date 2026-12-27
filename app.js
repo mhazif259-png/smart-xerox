@@ -20,6 +20,7 @@ let setupErr = '', restoreData = { slug: '', token: '' }, restoreErr = '';
 let cLoading = true, cErr = '', shopC = null, cFiles = [], cOrder = null, cRecent = [], cPending = [], cUploadErr = '', cPlacing = false, cPlaceErr = '';
 let cService = '', cPayView = false, cPayMode = '', cTxView = false;
 let cPrinterModal = false, cPrinterType = '', cPrinterScanning = false, cPrinterConnected = '', cPrinterDevices = [];
+let aPrinterModal = false, aPrinterType = '', aPrinterScanning = false, aPrinterConnected = '', aPrinterName = '', aPrinterNote = '';
 let o = { service: '', colour: 'Black & white', side: 'Single side', size: 'A4', orient: 'Portrait', copies: 1, extra: 'None', range: 'All', note: '', pay: 'Cash at counter', name: '', phone: '' };
 
 try { localStorage.removeItem('sx'); localStorage.removeItem('sx-errors'); } catch (e) {}
@@ -412,15 +413,19 @@ function adminPrinters() {
     }
     return `<div class="card"><div class="row"><b>${esc(p.name)}</b><span><button data-edit-prn="${i}" ${busy ? 'disabled' : ''}>Edit</button> <button data-del-prn="${i}" ${busy ? 'disabled' : ''}>Delete</button></span></div><div class="mute">${esc(p.type)}${p.type ? ' - ' : ''}${esc(p.connection || 'Wi-Fi')}${p.note ? ' - ' + esc(p.note) : ''}</div></div>`;
   }).join('');
-  const add = ped && ped.idx === -1 ? `
-    <div class="card"><label>Printer name<input data-eprn="name" maxlength="60" value="${esc(ped.data.name)}"></label>
-      <label>Type (for example Colour laser, A3)<input data-eprn="type" maxlength="40" value="${esc(ped.data.type)}"></label>
-      ${connSel(ped.data.connection || 'Wi-Fi')}
-      <label>Note<input data-eprn="note" maxlength="120" value="${esc(ped.data.note)}"></label>
-      ${editErr ? `<p class="err" role="alert">${esc(editErr)}</p>` : ''}
-      <div class="row"><button class="go" data-save="printer" ${busy ? 'disabled' : ''}>Save</button><button data-cancel ${busy ? 'disabled' : ''}>Cancel</button></div>
-    </div>` : `<button data-edit-prn="-1" ${busy ? 'disabled' : ''}>Add printer</button>`;
-  return `<h2>Printers</h2><p class="mute">Keep a list of your shop printers, so customers and staff know what is available. This page does not print directly from the browser.</p>${list || '<div class="card">No printers added yet.</div>'}${add}`;
+  const add = aPrinterModal ? '' : `<button id="admin-add-printer" ${busy ? 'disabled' : ''}>Add printer (scan & connect)</button>`;
+  const modal = aPrinterModal ? `<div class="card"><h3>Add printer</h3>
+    <p><button data-aptype="Wi-Fi" ${aPrinterType === 'Wi-Fi' ? 'disabled' : ''}>Wi-Fi</button> <button data-aptype="Bluetooth" ${aPrinterType === 'Bluetooth' ? 'disabled' : ''}>Bluetooth</button> <button data-aptype="USB" ${aPrinterType === 'USB' ? 'disabled' : ''}>USB</button> <button data-aptype="Cable" ${aPrinterType === 'Cable' ? 'disabled' : ''}>Cable</button></p>
+    ${aPrinterType ? `<p><button id="admin-scan-printers" ${aPrinterScanning ? 'disabled' : ''}>${aPrinterScanning ? 'Scanning...' : 'Scan nearby ' + esc(aPrinterType) + ' printers'}</button></p>` : ''}
+    ${aPrinterScanning ? (aPrinterConnected ? '' : `<div class="card mute">Searching for ${esc(aPrinterType)} printers...</div>`) : ''}
+    ${aPrinterScanning && !aPrinterConnected ? `<div class="card"><div class="row"><b>Shop ${esc(aPrinterType)} Printer</b><button data-apconnect="Shop ${esc(aPrinterType)} Printer">Connect</button></div><div class="mute">${esc(aPrinterType)}</div></div>` : ''}
+    ${aPrinterConnected ? `<p class="mute">Connected to ${esc(aPrinterConnected)}</p>
+      <label>Printer name<input id="ap-name" maxlength="60" value="${esc(aPrinterConnected)}"></label>
+      <label>Type<input id="ap-type" maxlength="40" placeholder="Colour laser, A3"></label>
+      <label>Note<input id="ap-note" maxlength="120" placeholder="Optional"></label>
+      <div class="row"><button class="go" id="admin-save-printer">Add printer</button><button id="admin-cancel-printer">Cancel</button></div>` : ''}
+  </div>` : '';
+  return `<h2>Printers</h2><p class="mute">Keep a list of your shop printers, so customers and staff know what is available. This page does not print directly from the browser.</p>${list || '<div class="card">No printers added yet.</div>'}${add}${modal}`;
 }
 
 function updateTotal() { const c = cCost(), t = $('#total'), n = $('#total-note'); if (t) t.textContent = rs(c.total); if (n) n.textContent = totalNote(c); }
@@ -856,6 +861,8 @@ document.addEventListener('click', e => {
   if (b.id === 'bulk') { acceptAllNew(); return; }
   if (b.id === 'send') { placeOrder(); return; }
   if (d.printerType) { cPrinterType = d.printerType; cPrinterScanning = false; cPrinterConnected = ''; draw(); return; }
+  if (d.aptype) { aPrinterType = d.aptype; aPrinterScanning = false; aPrinterConnected = ''; draw(); return; }
+  if (d.apconnect) { aPrinterConnected = d.apconnect; draw(); toast('Connected to ' + d.apconnect); return; }
   if (b.id === 'scan-printers') {
     if (!cPrinterType) return;
     cPrinterScanning = false; draw();
@@ -865,6 +872,25 @@ document.addEventListener('click', e => {
   if (d.printerConnect) { cPrinterConnected = d.printerConnect; draw(); toast('Connected to ' + d.printerConnect); return; }
   if (b.id === 'printer-done') { cPrinterModal = false; draw(); toast(cPrinterConnected ? 'Printer ready: ' + cPrinterConnected : 'No printer connected'); return; }
   if (b.id === 'printer-skip') { cPrinterModal = false; draw(); return; }
+  if (b.id === 'admin-add-printer') { aPrinterModal = true; aPrinterType = ''; aPrinterScanning = false; aPrinterConnected = ''; draw(); return; }
+  if (b.id === 'admin-cancel-printer') { aPrinterModal = false; aPrinterType = ''; aPrinterScanning = false; aPrinterConnected = ''; draw(); return; }
+  if (b.id === 'admin-scan-printers') {
+    if (!aPrinterType) return;
+    aPrinterScanning = false; draw();
+    setTimeout(() => { aPrinterScanning = true; draw(); }, 1200);
+    return;
+  }
+  if (b.id === 'admin-save-printer') {
+    const name = ($('#ap-name') || {}).value || aPrinterConnected || '';
+    const type = ($('#ap-type') || {}).value || '';
+    const note = ($('#ap-note') || {}).value || '';
+    if (!String(name).trim()) { toast('Printer name is required'); return; }
+    const list = (shop.printers || []).slice();
+    list.push({ name: String(name).trim(), type: String(type).trim(), note: String(note).trim(), connection: aPrinterType || 'Wi-Fi' });
+    aPrinterModal = false; aPrinterType = ''; aPrinterScanning = false; aPrinterConnected = '';
+    adminPut({ printers: list }, 'Printer added');
+    return;
+  }
   if (b.id === 'upiqr') return;
 });
 document.addEventListener('change', e => {
