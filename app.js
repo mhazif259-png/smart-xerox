@@ -120,7 +120,6 @@ function customerServicesView() {
   const s = shopC;
   const svcBtns = s.services.map(name => `<button class="svc" data-s="${esc(name)}"><i>${ICONS[name] || '✨'}</i>${esc(name)}</button>`).join('');
   return `<section class="hero"><div class="scan"></div><h1>${esc(s.name)}</h1><div>${[s.owner, [s.address, s.city, s.pin].filter(Boolean).join(', '), s.phone].filter(Boolean).map(esc).join('<br>') || 'Upload here. Collect at the counter.'}</div></section>
-  ${cRecent.length ? renderRecent() : ''}
   <p><button id="cust-tx">Transactions</button></p>
   <h2>Choose a service</h2><div class="grid rv">${svcBtns || '<p class="mute">No services listed yet.</p>'}</div>
   <p class="mute">Tap a service to upload documents and set print options.</p>`;
@@ -183,8 +182,7 @@ function renderUpiPayBlock() {
 }
 function customerTrackView() {
   return `<section class="hero"><div class="scan"></div><h1>${esc(shopC.name)}</h1></section>
-  ${renderOrderDetails()}
-  ${cRecent.filter(x => !cOrder || x.code !== cOrder.code).length ? renderRecent() : ''}`;
+  ${renderOrderDetails()}`;
 }
 function sel(k, l, a) { return `<label>${l}<select data-o="${k}">${a.map(x => `<option ${o[k] == x ? 'selected' : ''}>${esc(x)}</option>`).join('')}</select></label>`; }
 function renderOrderDetails() {
